@@ -20,13 +20,22 @@ export type Campo = {
   pregunta: string;          // texto aprobado con el que el bot lo pide
   tipo: TipoCampo;
   opciones?: string[];
+  opciones_rol?: Partial<Record<Rol, string[]>>;   // opciones distintas según el menú (franquiciado o local)
+  requisito?: string;        // valor necesario para seguir; con otro valor se corta con el texto `si_no`
+  si_no?: string;
   requerido?: boolean;       // por defecto true (adjuntos: siempre opcional)
   propiedad?: string;        // propiedad extra de HubSpot que recibe el valor
 };
 
+export type Prioridad = 'URGENTE' | 'ALTA' | 'MEDIA' | 'BAJA';
+
 export type Gestion = {
   id: string;
-  area: string;
+  menu: string;              // opción del menú principal (nivel 1)
+  area: string;              // nivel 2
+  prioridad: Prioridad;
+  sla: string;               // tiempo de resolución comprometido
+  responsable: string;       // clave de brg_responsables; "ejecutiva" = la de la sucursal
   nombre: string;
   cuando: string;            // cuándo corresponde: lo lee la IA para elegir la gestión
   roles: Rol[];
@@ -63,7 +72,7 @@ export type Estado = {
   intentos: number;                  // respuestas inválidas seguidas al mismo campo
   ultimo_tema: string | null;
   destino: string | null;            // a quién derivar cuando falta la sucursal
-  candidatos?: string[];             // gestiones ofrecidas en una lista numerada
+  candidatos?: string[];             // opciones numeradas ofrecidas: "g:<gestion>", "m:<menu>", "h:<destino>"
 };
 
 export type Caso = {
@@ -80,7 +89,7 @@ export type Salida = {
   respuesta: string;
   estado: Estado;
   nota?: string;
-  cola?: string;        // clave de cola para el flujo de Botmaker (ejecutiva, administracion, capacitadora, general)
+  cola?: string;        // clave de cola para el flujo de Botmaker (clave de ejecutiva, administracion, general)
   caso?: Caso;          // el servidor lo registra y completa la respuesta con el número
   consulta_ticket?: string;
   derivacion?: { destino: string; sucursal: string | null };

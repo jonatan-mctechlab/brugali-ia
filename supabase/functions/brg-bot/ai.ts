@@ -4,7 +4,7 @@ import type { Campo, Gestion, Tema } from './tipos.ts';
 
 export type Media = { kind: 'audio' | 'image'; mimeType: string; data: string };
 export type Lectura = {
-  intencion: 'saludo' | 'consulta' | 'gestion' | 'estado_ticket' | 'humano' | 'respuesta' | 'cancelar' | 'gracias' | 'otra';
+  intencion: 'saludo' | 'menu' | 'consulta' | 'gestion' | 'estado_ticket' | 'humano' | 'respuesta' | 'cancelar' | 'gracias' | 'otra';
   transcripcion?: string;
   tema_id?: string;
   gestion_id?: string;
@@ -14,7 +14,7 @@ export type Lectura = {
   niega?: boolean;
   termino_adjuntos?: boolean;
   ticket_numero?: string;
-  destino_humano?: 'ejecutiva' | 'administracion' | 'capacitadora' | 'agente';
+  destino_humano?: 'ejecutiva' | 'administracion' | 'agente';
   fuera_de_alcance?: boolean;
 };
 
@@ -22,13 +22,13 @@ const s = { type: 'string' };
 export const SCHEMA = {
   type: 'object',
   properties: {
-    intencion: { type: 'string', enum: ['saludo', 'consulta', 'gestion', 'estado_ticket', 'humano', 'respuesta', 'cancelar', 'gracias', 'otra'] },
+    intencion: { type: 'string', enum: ['saludo', 'menu', 'consulta', 'gestion', 'estado_ticket', 'humano', 'respuesta', 'cancelar', 'gracias', 'otra'] },
     transcripcion: s, tema_id: s, gestion_id: s,
     gestion_candidatos: { type: 'array', items: s },
     campos: { type: 'array', items: { type: 'object', properties: { id: s, valor: s }, required: ['id', 'valor'] } },
     afirma: { type: 'boolean' }, niega: { type: 'boolean' }, termino_adjuntos: { type: 'boolean' },
     ticket_numero: s,
-    destino_humano: { type: 'string', enum: ['ejecutiva', 'administracion', 'capacitadora', 'agente'] },
+    destino_humano: { type: 'string', enum: ['ejecutiva', 'administracion', 'agente'] },
     fuera_de_alcance: { type: 'boolean' },
   },
   required: ['intencion'],
@@ -43,16 +43,17 @@ export function systemPrompt(ctx: {
   const actual = ctx.gestion_actual
     ? `El usuario está cargando la gestión "${ctx.gestion_actual.id}". ${ctx.confirmando ? 'El asistente le mostró el resumen y le preguntó si lo carga (sí/no).' : `El asistente le está pidiendo el dato "${ctx.campo_pedido?.id}" con la pregunta: "${ctx.campo_pedido?.pregunta}".`}`
     : 'El usuario no está cargando ninguna gestión.';
-  return `Sos el lector de mensajes del asistente de WhatsApp de Brugali para su red de locales (franquiciados y colaboradores). Hoy es ${ctx.hoy}. El usuario es ${ctx.rol}.
+  return `Sos el lector de mensajes del asistente de WhatsApp de Brugali para su red de locales (franquiciados, encargados y colaboradores). El asistente carga reclamos y solicitudes como tickets y comunica con la ejecutiva o Administración. Hoy es ${ctx.hoy}. El usuario es ${ctx.rol}.
 Tu trabajo es SOLO interpretar el mensaje y devolver JSON. Nunca redactes respuestas ni inventes datos.
 ${actual}
 
 Intenciones:
-- "consulta": pregunta algo que se responde con información (manuales, recetas, procedimientos, links, métricas, novedades). Elegí "tema_id" de la base de conocimiento.
+- "menu": pide ver el menú o las opciones.
+- "consulta": pregunta algo que se responde con información (manuales, recetas, procedimientos, novedades). Si coincide con la base de conocimiento, elegí "tema_id".
 - "gestion": quiere hacer un reclamo, pedido o solicitud que genera un ticket. Elegí "gestion_id" del catálogo. Si dudás entre varias, dejá gestion_id vacío y poné hasta 4 ids en "gestion_candidatos".
 - "respuesta": contesta lo que el asistente le pidió (un dato, sí/no, una opción). Completá "campos", "afirma" o "niega".
 - "estado_ticket": quiere saber cómo va un ticket o reclamo. Si dice el número, ponelo en "ticket_numero".
-- "humano": pide hablar con una persona. "destino_humano": ejecutiva (su ejecutiva de cuenta), administracion, capacitadora (cocina) o agente.
+- "humano": pide hablar con una persona. "destino_humano": ejecutiva (su ejecutiva de cuenta), administracion o agente.
 - "cancelar": quiere cortar la gestión en curso o volver a empezar.
 - "saludo", "gracias" (agradece o se despide), "otra".
 - "fuera_de_alcance"=true si pide algo ajeno a la operación del local y a Brugali (otras empresas, temas personales, clima, política). En ese caso intencion=otra.

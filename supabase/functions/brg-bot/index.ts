@@ -4,7 +4,7 @@
 import { leer, systemPrompt, type Lectura, type Media } from './ai.ts';
 import { turno } from './brain.ts';
 import { descargar } from './media.ts';
-import { hoyAR, propiedadesTicket } from './reglas.ts';
+import { descripcionTicket, hoyAR, propiedadesTicket } from './reglas.ts';
 import { type Adjunto, type Caso, estadoInicial, type Estado, type Gestion, type Rol, type Salida, type Sucursal, type Tema } from './tipos.ts';
 
 const IDENT_HORAS = 6;
@@ -76,7 +76,8 @@ async function identificar(e: Estado, telefono: string, d: Deps): Promise<Estado
     try {
       const r = await d.appsScript({ api: 'buscarContacto', tel: telefono });
       if (r?.code === 200 && r.data?.rol) {
-        rol = String(r.data.rol).toLowerCase().startsWith('franq') ? 'Franquiciados' : 'Colaborador';
+        // Franquiciados y encargados comparten menú; el resto es local / colaborador.
+        rol = /^(franq|encarg)/i.test(String(r.data.rol)) ? 'Franquiciados' : 'Colaborador';
         sucursales = (Array.isArray(r.data.sucursales) ? r.data.sucursales : []).map((s: any) => ({ id: String(s.value ?? s.id ?? s), nombre: String(s.name ?? s.nombre ?? s.value ?? s) }));
       }
     } catch (err) {
@@ -89,17 +90,31 @@ async function identificar(e: Estado, telefono: string, d: Deps): Promise<Estado
 
 async function cargarCatalogo(rol: Rol, d: Deps): Promise<{ gestiones: Gestion[]; temas: Tema[] }> {
   const [g, t] = await Promise.all([
-    d.db('brg_gestiones?activa=eq.true&select=id,area,nombre,cuando,roles,asunto,pipeline,etapa,aviso,campos&order=area,id'),
+    d.db('brg_gestiones?activa=eq.true&select=id,menu,area,nombre,cuando,roles,asunto,pipeline,etapa,prioridad,sla,responsable,aviso,campos&order=orden,id'),
     d.db('brg_conocimiento?activo=eq.true&select=id,area,tema,palabras_clave,respuesta,roles&order=area,id'),
   ]);
   return {
-    gestiones: (g || []).filter((x: Gestion) => (x.roles || []).includes(rol)),
+    // Cada rol ve sus gestiones y, en las preguntas con opciones por menú, sólo las suyas.
+    gestiones: (g || []).filter((x: Gestion) => (x.roles || []).includes(rol)).map((x: Gestion) => ({
+      ...x, campos: x.campos.map((c) => c.opciones_rol?.[rol] ? { ...c, opciones: c.opciones_rol[rol] } : c),
+    })),
     temas: (t || []).filter((x: Tema) => !x.roles?.length || x.roles.includes(rol)).map((x: Tema) => ({ ...x, palabras_clave: x.palabras_clave || '' })),
   };
 }
 
+type Responsable = { nombre: string; hubspot_owner_id: string | null };
+async function responsableDe(clave: string, sucursal: string | null, d: Deps): Promise<Responsable | null> {
+  if (clave === 'ejecutiva') {
+    const f = sucursal ? (await d.db(`brg_ejecutivas?sucursal=eq.${encodeURIComponent(sucursal)}&select=ejecutiva,hubspot_owner_id`))?.[0] : null;
+    return f ? { nombre: f.ejecutiva, hubspot_owner_id: f.hubspot_owner_id || null } : null;
+  }
+  return (await d.db(`brg_responsables?clave=eq.${encodeURIComponent(clave)}&select=nombre,hubspot_owner_id`))?.[0] || null;
+}
+
 async function registrarCaso(c: Caso, ref: string, telefono: string, d: Deps): Promise<string> {
-  const propiedades = propiedadesTicket(c.gestion, c.datos, c.descripcion, telefono);
+  const resp = await responsableDe(c.gestion.responsable, c.sucursal, d).catch(() => null);
+  c = { ...c, descripcion: descripcionTicket(c.gestion, c.datos, c.adjuntos, resp?.nombre) };
+  const propiedades = propiedadesTicket(c.gestion, c.datos, c.descripcion, telefono, resp?.hubspot_owner_id);
   const llave = await sha(JSON.stringify([ref, c.gestion.id, c.datos, c.adjuntos.map((a) => a.url)]));
   const previo = await d.db(`brg_casos?idempotencia=eq.${llave}&select=id,numero,estado`);
   if (previo?.[0]?.numero) return `Esa gestión ya estaba cargada con el número *${previo[0].numero}*.`;
@@ -147,10 +162,24 @@ async function consultarTicket(numero: string, telefono: string, d: Deps): Promi
   return texto;
 }
 
+// Horario de atención de ejecutivas y Administración (por defecto lunes a viernes de 8 a 17, hora argentina).
+export function enHorario(now: Date, conf = Deno.env.get('BRG_HORARIO') || '1-5 08:00-17:00') {
+  const m = conf.match(/^(\d)-(\d) (\d\d):(\d\d)-(\d\d):(\d\d)$/);
+  if (!m) return true;
+  const ar = hoyAR(now), dia = ar.getUTCDay() || 7, min = ar.getUTCHours() * 60 + ar.getUTCMinutes();
+  return dia >= Number(m[1]) && dia <= Number(m[2]) && min >= Number(m[3]) * 60 + Number(m[4]) && min < Number(m[5]) * 60 + Number(m[6]);
+}
+
 async function resolverDerivacion(r: Salida, d: Deps): Promise<Salida> {
   if (!r.derivacion) return r;
   const { destino, sucursal } = r.derivacion;
-  if (destino !== 'ejecutiva') return { ...r, cola: destino === 'agente' ? 'general' : destino };
+  const conf = (await d.db(`brg_responsables?clave=eq.${destino === 'administracion' ? 'administracion' : 'ejecutiva'}&select=nombre,cola,mensaje_fuera_horario`))?.[0];
+  if (!enHorario(d.now())) {
+    const texto = conf?.mensaje_fuera_horario || 'En este momento no hay nadie disponible. Podés escribir mañana de 8 a 17 h, o contame tu pedido y lo cargo como ticket.';
+    return { salida: 'RESPONDER', respuesta: texto, estado: r.estado, evento: `derivar:${destino}:fuera_de_horario` };
+  }
+  if (destino === 'administracion') return { ...r, cola: conf?.cola || 'administracion', respuesta: `Te estoy derivando con ${conf?.nombre || 'Administración'}. Aguardá un momento, por favor 🙏` };
+  if (destino !== 'ejecutiva') return { ...r, cola: 'general' };
   const fila = sucursal ? (await d.db(`brg_ejecutivas?sucursal=eq.${encodeURIComponent(sucursal)}&select=ejecutiva,cola`))?.[0] : null;
   if (!fila) return { ...r, cola: 'general', nota: `${r.nota || ''} · sin ejecutiva asignada` };
   return { ...r, cola: fila.cola, respuesta: `Te estoy derivando con ${fila.ejecutiva}, que atiende tu sucursal. Aguardá un momento, por favor 🙏`, nota: `${r.nota || ''} · ejecutiva ${fila.ejecutiva}` };

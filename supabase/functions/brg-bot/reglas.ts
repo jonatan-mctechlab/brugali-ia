@@ -102,7 +102,7 @@ export function resumen(g: Gestion, datos: Record<string, string>, adjuntos: Adj
   return lineas.join('\n');
 }
 
-export function descripcionTicket(g: Gestion, datos: Record<string, string>, adjuntos: Adjunto[]) {
+export function descripcionTicket(g: Gestion, datos: Record<string, string>, adjuntos: Adjunto[], responsable?: string | null) {
   const lineas: string[] = [];
   for (const c of g.campos) {
     if (c.tipo === 'adjunto' || c.tipo === 'adjuntos') continue;
@@ -110,14 +110,21 @@ export function descripcionTicket(g: Gestion, datos: Record<string, string>, adj
     if (v) lineas.push(`${c.etiqueta}: ${c.tipo === 'producto' && datos.producto_desc ? `${v} - ${datos.producto_desc}` : v}`);
   }
   adjuntos.forEach((a, i) => lineas.push(`Adjunto ${i + 1}: ${a.url}`));
-  lineas.push('', 'Cargado por el asistente IA de WhatsApp.');
+  lineas.push('', `Prioridad: ${g.prioridad} · Resolución esperada: ${g.sla}`);
+  if (responsable) lineas.push(`Responsable: ${responsable}`);
+  lineas.push('Cargado por el asistente IA de WhatsApp.');
   return lineas.join('\n');
 }
 
-export function propiedadesTicket(g: Gestion, datos: Record<string, string>, descripcion: string, telefono: string) {
+// Prioridad del Excel funcional → valores internos de HubSpot (verificar que el portal tenga URGENT).
+export const PRIORIDAD_HUBSPOT: Record<string, string> = { URGENTE: 'URGENT', ALTA: 'HIGH', MEDIA: 'MEDIUM', BAJA: 'LOW' };
+
+export function propiedadesTicket(g: Gestion, datos: Record<string, string>, descripcion: string, telefono: string, ownerId?: string | null) {
   const p: Record<string, string> = {
     subject: g.asunto, content: descripcion, hs_pipeline: g.pipeline, hs_pipeline_stage: g.etapa, telefono,
   };
+  if (g.prioridad && PRIORIDAD_HUBSPOT[g.prioridad]) p.hs_ticket_priority = PRIORIDAD_HUBSPOT[g.prioridad];
+  if (ownerId) p.hubspot_owner_id = ownerId;
   if (datos.sucursal) p.id_sucursal = datos.sucursal;
   for (const c of g.campos) {
     if (!c.propiedad || !datos[c.id]) continue;
