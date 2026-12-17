@@ -1,0 +1,3 @@
+seed-privado/
+.env
+*.local.*
